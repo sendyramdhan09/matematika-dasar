@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Math Battle Final</title>
+
+<style>
+body {
+  font-family: Arial;
+  text-align: center;
+  background: #0f172a;
+  color: white;
+}
+
+.container {
+  margin-top: 80px;
+}
+
+input, button {
+  padding: 10px;
+  font-size: 16px;
+  margin: 5px;
+}
+
+button {
+  background: #22c55e;
+  border: none;
+  color: white;
+  cursor: pointer;
+}
+
+#winner {
+  margin-top: 20px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>🧠 Math Battle</h1>
+
+<h2 id="role">Menunggu lawan...</h2>
+
+<div id="game" style="display:none;">
+  <h2 id="question">?</h2>
+
+  <input id="answer" placeholder="Jawaban">
+  <button onclick="sendAnswer()">Kirim</button>
+
+  <p id="status"></p>
+
+  <p>Skor Kamu: <span id="myScore">0</span></p>
+  <p>Skor Lawan: <span id="enemyScore">0</span></p>
+</div>
+
+<div id="winner" style="display:none;">
+  <h2 id="winnerText"></h2>
+  <button onclick="restartGame()">Main Lagi</button>
+</div>
+
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyBfFw5lQ3MxHGAPJxUDu26hA161pVQ8Aus",
+  authDomain: "matematika-4241c.firebaseapp.com",
+  databaseURL: "https://matematika-4241c-default-rtdb.asia-southeast1.firebasedatabase.app/",
+  projectId: "matematika-4241c"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+// DETEKSI DEVICE
+function isMobile() {
+  return /Android|iPhone|iPad/i.test(navigator.userAgent);
+}
+
+let role = isMobile() ? "player2" : "player1";
+let playerId = Math.random().toString(36).substr(2,5);
+
+let correctAnswer = 0;
+let gameStarted = false;
+
+let questionCount = 0;
+let maxQuestion = 10;
+
+let gameRef = db.ref("mathBattle/game1");
+
+document.getElementById("role").innerText = "Kamu " + role + " (menunggu lawan...)";
+
+// JOIN
+gameRef.child("players/" + role).set({
+  id: playerId,
+  score: 0
+});
+
+// LISTENER
+gameRef.on("value", (snap) => {
+  let data = snap.val();
+  if (!data) return;
+
+  let players = data.players || {};
+
+  // START GAME
+  if (players.player1 && players.player2) {
+    if (!gameStarted) {
+      gameStarted = true;
+      document.getElementById("role").innerText = "Game mulai! Kamu " + role;
+      document.getElementById("game").style.display = "block";
+
+      if (role === "player1" && !data.question) {
+        generateQuestion();
+      }
+    }
+  }
+
+  // UPDATE SOAL
+  if (data.question) {
+    document.getElementById("question").innerText = data.question;
+    correctAnswer = data.answer;
+  }
+
+  // UPDATE SKOR
+  let myScore = players[role]?.score || 0;
+  let enemy = role === "player1" ? "player2" : "player1";
+  let enemyScore = players[enemy]?.score || 0;
+
+  document.getElementById("myScore").innerText = myScore;
+  document.getElementById("enemyScore").innerText = enemyScore;
+});
+
+// SOAL
+function generateQuestion() {
+
+  gameRef.child("count").transaction(c => (c || 0) + 1, (err, committed, snap) => {
+
+    let currentCount = snap.val();
+
+    if (currentCount > maxQuestion) {
+      endGame();
+      return;
+    }
+
+    let type = Math.floor(Math.random() * 4);
+    let a, b, question, answer;
+
+    if (type === 0) {
+      a = Math.floor(Math.random() * 20);
+      b = Math.floor(Math.random() * 20);
+      question = a + " + " + b;
+      answer = a + b;
+
+    } else if (type === 1) {
+      a = Math.floor(Math.random() * 20);
+      b = Math.floor(Math.random() * 20);
+      question = a + " - " + b;
+      answer = a - b;
+
+    } else if (type === 2) {
+      a = Math.floor(Math.random() * 10);
+      b = Math.floor(Math.random() * 10);
+      question = a + " × " + b;
+      answer = a * b;
+
+    } else {
+      b = Math.floor(Math.random() * 9) + 1;
+      answer = Math.floor(Math.random() * 10) + 1;
+      a = b * answer;
+      question = a + " ÷ " + b;
+    }
+
+    gameRef.update({
+      question: question,
+      answer: answer,
+      answered: false
+    });
+
+  });
+}
+
+// JAWAB
+function sendAnswer() {
+  if (!gameStarted) return;
+
+  let input = document.getElementById("answer").value;
+
+  // 🔥 LOCK supaya cuma 1 player yang menang
+  gameRef.child("answered").transaction(current => {
+    if (current === true) return; // sudah dijawab
+    return true;
+  }, (error, committed) => {
+
+    if (!committed) {
+      document.getElementById("status").innerText = "❌ Kalah cepat!";
+      return;
+    }
+
+    // cek jawaban
+    if (parseInt(input) === correctAnswer) {
+      gameRef.child("players/" + role + "/score")
+        .transaction(s => (s || 0) + 1);
+
+      document.getElementById("status").innerText = "✅ Benar!";
+    } else {
+      document.getElementById("status").innerText = "❌ Salah!";
+    }
+
+    // 🔥 SIAPAPUN yang menang → lanjut soal
+    generateQuestion();
+  });
+
+  document.getElementById("answer").value = "";
+}
+// END GAME
+function endGame() {
+  gameStarted = false;
+
+  gameRef.once("value", snap => {
+    let data = snap.val();
+    let p1 = data.players.player1?.score || 0;
+    let p2 = data.players.player2?.score || 0;
+
+    let text = "";
+
+    if (p1 > p2) text = "🏆 Player 1 Menang!";
+    else if (p2 > p1) text = "🏆 Player 2 Menang!";
+    else text = "🤝 Seri!";
+
+    document.getElementById("game").style.display = "none";
+    document.getElementById("winner").style.display = "block";
+    document.getElementById("winnerText").innerText =
+      text + " (" + p1 + " - " + p2 + ")";
+  });
+}
+
+// RESTART
+function restartGame() {
+
+  gameRef.set({
+    players: {
+      player1: { score: 0 },
+      player2: { score: 0 }
+    },
+    question: null,
+    answer: null,
+    answered: false,
+    count: 0
+  });
+
+  document.getElementById("winner").style.display = "none";
+  document.getElementById("game").style.display = "block";
+
+  gameStarted = true;
+
+  if (role === "player1") {
+    generateQuestion();
+  }
+}
+</script>
+
+</body>
+</html>
